@@ -6,7 +6,7 @@
 2. **c1pkg** — c1pkg 应用商店（通过 PTY 桥直接运行 `c1pkg gui`，无需手动进终端）
 3. **original** — 原厂界面（`mpenMain`，可选，不参与默认轮转）
 
-默认热键为 **HOME + BACK**，默认轮转顺序为 `c1store → c1pkg`。两者以及其他选项均可通过用户配置文件修改。另附受限用户隔离方案（`isolation/` + `docs/ISOLATION.md`），用于可信原生应用的 OS 级加固。
+默认热键为 **HOME + BACK**，默认轮转顺序为 `c1store → c1pkg`。两者以及其他选项均可通过用户配置文件修改。v2 配置支持**关闭某些启动器**（`enabled` 列表）以及**原厂托底**：当所有启用启动器的二进制都不可用时，自动回退原厂 `mpenMain`，防止设备变砖。另附受限用户隔离方案（`isolation/` + `docs/ISOLATION.md`），用于可信原生应用的 OS 级加固。
 
 ## 为什么需要它
 
@@ -19,6 +19,7 @@ C1ancher 的当前版本 README 里只提到"不再存在 Home+Back 逃生键、
 | 开机 | 进入配置中的 `boot_default`（默认 `c1store`） |
 | 按默认热键 HOME + BACK（同时按住约 1 秒再松开） | 按配置的 `cycle` 顺序切到下一个模式 |
 | 到达轮转末尾 | 回到 `cycle` 第一项 |
+| 启用启动器二进制不可用 | 自动回退原厂 `mpenMain`（不可关闭） |
 | 重启 | 回到 `boot_default`（热键选择只存在 `/dev/shm`，重启即清空） |
 
 > c1pkg 模式依赖 `c1-ptybridge`（Go 编写，静态 MIPS ELF，2.16 MB）：它持有键盘/屏幕 fd，为 `c1pkg gui` 提供 PTY stdin 并转发按键、渲染屏幕。若桥接程序缺失，会自动回退到 `c1store`。`original` 模式循环运行原厂 `mpenMain`。
@@ -33,9 +34,10 @@ C1ancher 的当前版本 README 里只提到"不再存在 Home+Back 逃生键、
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "boot_default": "c1store",
   "hotkey": "HOME+BACK",
+  "enabled": ["c1store", "c1pkg"],
   "cycle": ["c1store", "c1pkg"],
   "debounce_ms": 3000
 }
@@ -43,13 +45,23 @@ C1ancher 的当前版本 README 里只提到"不再存在 Home+Back 逃生键、
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `version` | int | 配置版本，当前为 1 |
-| `boot_default` | string | 开机默认启动器：`c1store` / `c1pkg` / `original` |
+| `version` | int | 配置版本，当前为 2（v1 兼容：缺 `enabled` 时视为三者全启用） |
+| `boot_default` | string | 开机默认启动器，必须属于 `enabled`；否则纠正为 `enabled` 第一项 |
 | `hotkey` | string | input-event-daemon 组合键，如 `HOME+BACK`、`HOME+ENTER`、`VOLUMEUP+BACK` |
-| `cycle` | string[] | 热键轮转顺序（至少一项），如 `["c1store","c1pkg","original"]` |
+| `enabled` | string[] | **启用的启动器列表，至少保留一项**；未列出的启动器不参与轮转，也不会被启动 |
+| `cycle` | string[] | 热键轮转顺序，**必须是 `enabled` 的子集**；不在 `enabled` 中的项会被自动移除，若因此变空则设为 `enabled` 的全部 |
 | `debounce_ms` | int | 防抖毫秒数（按秒取整，最小 1 秒） |
 
-解析使用纯 shell（sed/grep/tr），无 jq 依赖。配置不存在、JSON 损坏或字段非法时回退默认值：`c1store` / `HOME+BACK` / `[c1store,c1pkg]` / `3000`。若 `boot_default` 不在 `cycle` 中，则自动纠正为 `cycle` 的第一项。
+合法模式：`c1store`、`c1pkg`、`original`（原厂 `mpenMain`）。`original` 可加入 `enabled` + `cycle` 正常轮转，但即使不加入，也**始终是最终托底，不可关闭**（见下）。
+
+### 关闭启动器与防变砖规则
+
+- 从 `enabled` 移除某模式即关闭它（例如只保留 `["c1store"]` 关闭 c1pkg）。**至少要保留一项**：`enabled` 为空会导致整个配置回退默认值；设置页也应拒绝关闭最后一项。
+- 关闭某模式时会自动把它从 `cycle` 移除；若 `cycle` 因此变空，则设为 `enabled` 的全部（保持原顺序）。
+- `cycle` 只有一项时，热键按下仍写入同一模式，等效于无操作（不会切到已关闭的启动器）。
+- **原厂托底**：当目标模式属于 `c1store`/`c1pkg` 但其二进制不可执行（`c1store` 需 `/usr/data/c1/bin/c1-launcher`，`c1pkg` 需 `/usr/data/c1/bin/c1-ptybridge` + `/usr/data/c1/bin/c1pkg`），调度器自动回退到原厂 `mpenMain`，**即使 `original` 不在 `enabled` 中**。若原厂二进制也不存在，则静默等待，不刷屏。这是内核级兜底，用户不可关闭。
+
+解析使用纯 shell（sed/grep/tr），无 jq 依赖。配置不存在、JSON 损坏、`enabled` 空或字段非法时回退默认 v2：`boot_default=c1store`、`enabled=[c1store,c1pkg,original]`、`cycle=[c1store,c1pkg]`、`hotkey=HOME+BACK`、`debounce_ms=3000`。
 
 热键本身由 `input-event-daemon` 处理，`c1-switch` 不判断按键。`apply-config` 会把 `<hotkey> = /usr/data/c1/bin/c1-switch` 写入 `/etc/input-event-daemon.conf` 的 `[Keys]` 段（自动 remount rw/ro，删除旧的托管行，避免重复），并重启 `S98c1-switch` 使热键立即生效。
 
@@ -62,9 +74,9 @@ launcher（c1-appstore-org）的设置页负责编辑并保存上述 JSON；保�
 - `/etc/app_daemon` 被换成一个调度脚本（`scripts/app_daemon.dispatcher`）：
   - 优先读 `/dev/shm/c1-runtime-target`（本次开机的临时选择，tmpfs）
   - 否则读 `launcher-config.json` 的 `boot_default`；新配置不存在时兼容旧的 `/usr/data/c1/boot-target`
-  - 据此 `exec` 对应启动器；c1pkg 桥缺失时回退 c1store
-- `scripts/c1-switch`：按配置的 `cycle` 轮转，写 `/dev/shm/c1-runtime-target` 并重启启动器；`apply-config` 同步 ied 热键行
-- `scripts/c1-config.sh`：共享的纯 shell 配置解析与热键行维护模块
+  - 据此 `exec` 对应启动器；目标启动器二进制不可用时自动回退原厂 `mpenMain`（即使 `original` 未在 `enabled` 中）
+- `scripts/c1-switch`：按过滤后的 `cycle` 轮转，写 `/dev/shm/c1-runtime-target` 并重启启动器；`apply-config` 同步 ied 热键行
+- `scripts/c1-config.sh`：共享的纯 shell v2 配置解析（含 v1 兼容、`enabled` 校验、`cycle` 过滤、`boot_default` 纠正）与热键行维护模块
 - `scripts/S98c1-switch`：开机自启 `input-event-daemon`，按配置写入热键
 
 ## 安装

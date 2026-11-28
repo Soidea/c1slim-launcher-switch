@@ -2,11 +2,19 @@
 # C1 launcher dispatcher.
 # Runtime override (/dev/shm/c1-runtime-target) takes priority; otherwise the
 # boot default is read from the user configuration
-# (/usr/data/c1/launcher-config.json). The legacy /usr/data/c1/boot-target is
+# (/usr/data/c1/launcher-config.json), after c1-config.sh has corrected it
+# (boot_default must be in enabled). The legacy /usr/data/c1/boot-target is
 # still honoured when the new configuration is absent.
 #
 # Modes: c1store (Rust launcher), c1pkg (c1pkg gui via PTY bridge),
 #        original (stock mpenMain).
+#
+# Final safety net: whenever the target mode's binaries are not executable,
+# the stock mpenMain loop is started even if "original" is not in enabled.
+# This is deliberately not user-disableable (anti-brick).
+#
+# Binary paths can be overridden via environment variables for offline tests;
+# the defaults are the real device paths.
 
 # This file is also installed as /etc/app_daemon; look for the parser next to
 # the installed c1-switch first, then next to this script (staging/tests).
@@ -15,13 +23,22 @@ for cfg in /usr/data/c1/bin/c1-config.sh "$(dirname "$0")/c1-config.sh"; do
 done
 if ! command -v c1_config_load >/dev/null 2>&1; then
     # Last resort if the parser was not installed: keep the device bootable.
-    c1_config_defaults() { CFG_BOOT_DEFAULT=c1store; }
+    c1_config_defaults() {
+        CFG_BOOT_DEFAULT=c1store
+        CFG_ENABLED='c1store c1pkg original'
+    }
     c1_config_load() { c1_config_defaults; return 1; }
     c1_config_load
 fi
 
-runtime=/dev/shm/c1-runtime-target
-legacy_boot=/usr/data/c1/boot-target
+runtime=${C1_RUNTIME_FILE:-/dev/shm/c1-runtime-target}
+legacy_boot=${C1_LEGACY_BOOT_FILE:-/usr/data/c1/boot-target}
+
+c1_launcher_bin=${C1_LAUNCHER_BIN:-/usr/data/c1/bin/c1-launcher}
+c1_bridge_bin=${C1_PTYBRIDGE_BIN:-/usr/data/c1/bin/c1-ptybridge}
+c1_pkg_bin=${C1_PKG_BIN:-/usr/data/c1/bin/c1pkg}
+c1_original_bin=${C1_ORIGINAL_BIN:-/usr/bin/d261/mpenMain}
+c1_sleep_bin=${C1_SLEEP_BIN:-sleep}
 
 target=
 if [ -f "$runtime" ]; then
@@ -29,6 +46,7 @@ if [ -f "$runtime" ]; then
 fi
 if [ -z "$target" ]; then
     if c1_config_load >/dev/null 2>&1 && [ "$CFG_OK" -eq 1 ]; then
+        # c1-config.sh has already enforced boot_default in enabled.
         target=$CFG_BOOT_DEFAULT
     elif [ -f "$legacy_boot" ]; then
         read -r target < "$legacy_boot" 2>/dev/null
@@ -36,44 +54,46 @@ if [ -z "$target" ]; then
 fi
 [ -z "$target" ] && target=c1store
 
+# Stock launcher loop: the unconditional final fallback. If even the stock
+# binary is missing there is nothing left to run, so wait quietly instead of
+# flooding the console/log with retries.
+c1_original_loop() {
+    if [ ! -x "$c1_original_bin" ]; then
+        # Nothing can run: wait quietly instead of flooding logs. C1_TEST_ONCE
+        # lets the offline test break out after one quiet-wait iteration.
+        if [ -n "$C1_TEST_ONCE" ]; then
+            [ -x "$c1_sleep_bin" ] && "$c1_sleep_bin" >/dev/null 2>&1
+            return 0
+        fi
+        while :; do sleep 60; done
+    fi
+    call_time=1
+    while :; do
+        echo "app start $call_time times"
+        call_time=$((call_time + 1))
+        "$c1_original_bin" >/dev/null 2>&1
+        [ -n "$C1_TEST_ONCE" ] && return 0
+        sleep 1
+    done
+}
+
 case "$target" in
     c1pkg)
-        if [ -x /usr/data/c1/bin/c1-ptybridge ] && [ -x /usr/data/c1/bin/c1pkg ]; then
-            exec /usr/data/c1/bin/c1-ptybridge /usr/data/c1/bin/c1pkg gui
+        if [ -x "$c1_bridge_bin" ] && [ -x "$c1_pkg_bin" ]; then
+            exec "$c1_bridge_bin" "$c1_pkg_bin" gui
         fi
-        # bridge missing -> fall back to the Rust launcher
-        if [ -x /usr/data/c1/bin/c1-launcher ]; then
-            exec /usr/data/c1/bin/c1-launcher
-        fi
-        # last-resort fallback: stock (only if the new launcher is unavailable)
-        call_time=1
-        while [ true ]; do
-            echo "app start $call_time times"
-            call_time=$((call_time + 1))
-            /usr/bin/d261/mpenMain >/dev/null 2>&1
-            sleep 1
-        done
+        # Target binaries unavailable: fall back to stock, even when
+        # "original" is not listed in enabled.
+        c1_original_loop
         ;;
     original)
-        call_time=1
-        while [ true ]; do
-            echo "app start $call_time times"
-            call_time=$((call_time + 1))
-            /usr/bin/d261/mpenMain >/dev/null 2>&1
-            sleep 1
-        done
+        c1_original_loop
         ;;
     c1store|*)
-        if [ -x /usr/data/c1/bin/c1-launcher ]; then
-            exec /usr/data/c1/bin/c1-launcher
+        if [ -x "$c1_launcher_bin" ]; then
+            exec "$c1_launcher_bin"
         fi
-        # last-resort fallback: stock (only if the new launcher is unavailable)
-        call_time=1
-        while [ true ]; do
-            echo "app start $call_time times"
-            call_time=$((call_time + 1))
-            /usr/bin/d261/mpenMain >/dev/null 2>&1
-            sleep 1
-        done
+        # Launcher unavailable: fall back to stock (anti-brick).
+        c1_original_loop
         ;;
 esac

@@ -16,6 +16,7 @@ if ! command -v c1_config_load >/dev/null 2>&1; then
     c1_config_defaults() {
         CFG_BOOT_DEFAULT=c1store
         CFG_HOTKEY=HOME+BACK
+        CFG_ENABLED='c1store c1pkg original'
         CFG_CYCLE='c1store c1pkg'
         CFG_DEBOUNCE_MS=3000
     }
@@ -61,8 +62,11 @@ current=
 [ -f /dev/shm/c1-runtime-target ] && read -r current < /dev/shm/c1-runtime-target 2>/dev/null
 [ -z "$current" ] && current=$CFG_BOOT_DEFAULT
 
+# The cycle is already filtered to the enabled subset by c1-config.sh.
 # Find the current mode in the cycle and take the next one (wrap around).
 # An unexpected current value simply restarts the cycle at its first entry.
+# With a single-item cycle the "next" mode is the same one, so the hotkey is
+# effectively a no-op (the runtime marker is rewritten to the same value).
 set -- $CFG_CYCLE
 next=$1
 found=0

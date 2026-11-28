@@ -12,12 +12,21 @@
 #
 # After c1_config_load:
 #   CFG_OK           1 = valid config loaded, 0 = default values in use
-#   CFG_BOOT_DEFAULT one of c1store / c1pkg / original
+#   CFG_BOOT_DEFAULT one of c1store / c1pkg / original (always in CFG_ENABLED)
 #   CFG_HOTKEY       input-event-daemon key combination
-#   CFG_CYCLE        space separated mode list
+#   CFG_ENABLED      space separated list of enabled launchers (>= 1 item)
+#   CFG_CYCLE        space separated rotation list; always a subset of CFG_ENABLED
 #   CFG_DEBOUNCE_MS  hotkey debounce in milliseconds
+#
+# Config v2 rules (see CONFIG-CONTRACT.md):
+#   - version 1 or missing "enabled" -> all three modes enabled (v1 compat)
+#   - enabled empty/invalid -> whole file falls back to defaults
+#   - cycle is filtered to the enabled subset; if that empties it, use all enabled
+#   - boot_default must belong to enabled, otherwise use the first enabled mode
+#   - "original" is always the last-resort fallback for the dispatcher, even
+#     when it is not listed in enabled (enforced in app_daemon.dispatcher)
 
-C1_CONFIG_FILE=/usr/data/c1/launcher-config.json
+C1_CONFIG_FILE=${C1_CONFIG_FILE:-/usr/data/c1/launcher-config.json}
 C1_IED_CONF=/etc/input-event-daemon.conf
 C1_SWITCH_BIN=/usr/data/c1/bin/c1-switch
 C1_JSON_FLAT=
@@ -26,6 +35,7 @@ c1_config_defaults() {
     CFG_OK=0
     CFG_BOOT_DEFAULT=c1store
     CFG_HOTKEY=HOME+BACK
+    CFG_ENABLED='c1store c1pkg original'
     CFG_CYCLE='c1store c1pkg'
     CFG_DEBOUNCE_MS=3000
 }
@@ -59,9 +69,12 @@ c1_json_version() {
         head -n 1
 }
 
-c1_json_cycle() {
+# Extract a JSON string array as a space separated list. Used for both
+# "enabled" and "cycle"; works for pretty-printed arrays because the JSON is
+# flattened into one line before extraction.
+c1_json_array() {
     printf '%s\n' "$C1_JSON_FLAT" |
-        sed -n "s/.*\"cycle\"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p" |
+        sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p" |
         head -n 1 |
         tr -d '"' |
         tr ',' ' ' |
@@ -69,14 +82,20 @@ c1_json_cycle() {
         sed 's/^ *//;s/ *$//'
 }
 
+c1_json_cycle() {
+    c1_json_array cycle
+}
+
 c1_config_load() {
     c1_file=${1:-$C1_CONFIG_FILE}
     c1_ver=
     c1_boot=
     c1_hk=
+    c1_en=
     c1_cyc=
     c1_dbg=
     c1_found=0
+    c1_item=
 
     c1_config_defaults
     [ -r "$c1_file" ] || return 1
@@ -86,6 +105,7 @@ c1_config_load() {
     c1_ver=$(c1_json_version)
     c1_boot=$(c1_json_string boot_default)
     c1_hk=$(c1_json_string hotkey)
+    c1_en=$(c1_json_array enabled)
     c1_cyc=$(c1_json_cycle)
     c1_dbg=$(c1_json_int debounce_ms)
 
@@ -95,24 +115,50 @@ c1_config_load() {
     case "$c1_hk" in
         ''|*[!A-Z0-9+_]*) return 1 ;;
     esac
-    [ -n "$c1_cyc" ] || return 1
-    for c1_m in $c1_cyc; do
-        c1_valid_mode "$c1_m" || return 1
-    done
     case "$c1_dbg" in ''|0|*[!0-9]*) return 1 ;; esac
+
+    # v1 compatibility: version 1 or no "enabled" field -> all modes enabled.
+    # C1_JSON_FLAT is flattened, so the field is absent only when no
+    # "enabled": [ ... ] substring exists at all.
+    if [ "$c1_ver" -eq 1 ] || ! printf '%s\n' "$C1_JSON_FLAT" | grep -q '"enabled"[[:space:]]*:'; then
+        c1_en='c1store c1pkg original'
+    fi
+    # An explicit but empty enabled list invalidates the whole file.
+    [ -n "$c1_en" ] || return 1
+    for c1_item in $c1_en; do
+        c1_valid_mode "$c1_item" || return 1
+    done
+
+    # cycle must be a subset of enabled: drop modes not listed in enabled.
+    # An empty cycle (original or after filtering) becomes all enabled modes.
+    [ -n "$c1_cyc" ] || c1_cyc=$c1_en
+    for c1_item in $c1_cyc; do
+        c1_valid_mode "$c1_item" || return 1
+    done
+    c1_filtered=
+    for c1_item in $c1_cyc; do
+        for c1_mode in $c1_en; do
+            if [ "$c1_item" = "$c1_mode" ]; then
+                c1_filtered="${c1_filtered:+$c1_filtered }$c1_item"
+                break
+            fi
+        done
+    done
+    [ -n "$c1_filtered" ] && c1_cyc=$c1_filtered || c1_cyc=$c1_en
 
     CFG_BOOT_DEFAULT=$c1_boot
     CFG_HOTKEY=$c1_hk
+    CFG_ENABLED=$c1_en
     CFG_CYCLE=$c1_cyc
     CFG_DEBOUNCE_MS=$c1_dbg
     CFG_OK=1
 
-    # boot_default must belong to the cycle; otherwise use its first entry.
-    for c1_m in $CFG_CYCLE; do
-        [ "$c1_m" = "$CFG_BOOT_DEFAULT" ] && c1_found=1
+    # boot_default must belong to enabled; otherwise use the first enabled mode.
+    for c1_mode in $CFG_ENABLED; do
+        [ "$c1_mode" = "$CFG_BOOT_DEFAULT" ] && c1_found=1
     done
     if [ "$c1_found" -eq 0 ]; then
-        set -- $CFG_CYCLE
+        set -- $CFG_ENABLED
         CFG_BOOT_DEFAULT=$1
     fi
     return 0

@@ -1,11 +1,13 @@
 #!/bin/sh
-# C1 launcher dispatcher.
+# C1 launcher dispatcher - TWO-STATE mode (developer convenience).
+# States: c1store (new Rust launcher) <-> c1pkg (c1pkg gui via PTY bridge).
+# The stock launcher (mpenMain) is intentionally NOT started in this mode.
 # Runtime override (/dev/shm/c1-runtime-target) takes priority; otherwise
 # use the persistent boot default (/usr/data/c1/boot-target).
-target_file=/usr/data/c1/boot-target
 runtime=/dev/shm/c1-runtime-target
+target_file=/usr/data/c1/boot-target
 
-target=original
+target=c1store
 if [ -f "$runtime" ]; then
     read -r target < "$runtime" 2>/dev/null
 elif [ -f "$target_file" ]; then
@@ -14,20 +16,18 @@ fi
 
 case "$target" in
     c1pkg)
-        # c1pkg gui needs a PTY on stdin. The bridge owns the device FDs,
-        # provides the PTY, and forwards keys/render. Falls back to C1ancher
-        # if the bridge is missing (so the 九宫格 can act as intermediary).
         if [ -x /usr/data/c1/bin/c1-ptybridge ] && [ -x /usr/data/c1/bin/c1pkg ]; then
             exec /usr/data/c1/bin/c1-ptybridge /usr/data/c1/bin/c1pkg gui
         fi
-        while [ ! -x /usr/data/c1/bin/app_daemon ]; do sleep 1; done
-        exec /usr/data/c1/bin/app_daemon
-        ;;
-    c1ancher)
-        while [ ! -x /usr/data/c1/bin/app_daemon ]; do sleep 1; done
-        exec /usr/data/c1/bin/app_daemon
+        # bridge missing -> fall back to new launcher
+        exec /usr/data/c1/bin/c1-launcher
         ;;
     *)
+        # c1store (default)
+        if [ -x /usr/data/c1/bin/c1-launcher ]; then
+            exec /usr/data/c1/bin/c1-launcher
+        fi
+        # last-resort fallback: stock (only if new launcher is unavailable)
         call_time=1
         while [ true ]; do
             echo "app start $call_time times"

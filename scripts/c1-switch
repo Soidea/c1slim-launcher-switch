@@ -1,10 +1,11 @@
 #!/bin/sh
-# Cycle launcher mode on HOME+BACK: original -> c1ancher -> c1pkg -> original.
-# Runtime selection lives in /dev/shm (cleared on reboot); boot default is
-# read from /usr/data/c1/boot-target and is never modified by this script.
+# HOME+BACK hotkey: toggle between the two developer-facing launchers.
+#   c1store (new Rust launcher) <-> c1pkg (stock app store via PTY bridge)
+# Stock mpenMain is not part of the cycle in two-state mode.
 state_file=/usr/data/c1/switch-state
 runtime=/dev/shm/c1-runtime-target
 
+# Debounce (3s).
 now=$(date +%s 2>/dev/null)
 last=0
 [ -f "$state_file" ] && read -r last < "$state_file" 2>/dev/null
@@ -13,26 +14,21 @@ if [ -n "$now" ] && [ $((now - last)) -lt 3 ]; then
 fi
 echo "$now" > "$state_file"
 
-# Determine current mode: prefer the runtime marker, fall back to processes.
 if [ -f "$runtime" ]; then
     read -r current < "$runtime" 2>/dev/null
 else
-    current=original
+    current=c1store
 fi
 case "$current" in
-    c1pkg|c1ancher|original) ;;
-    *) current=original ;;
-esac
-
-case "$current" in
-    original) next=c1ancher ;;
-    c1ancher) next=c1pkg ;;
-    c1pkg)    next=original ;;
+    c1store) next=c1pkg ;;
+    c1pkg)   next=c1store ;;
+    *)       next=c1store ;;
 esac
 
 # Stop current chain.
 /etc/init.d/S80app stop >/dev/null 2>&1
 killall -9 app_daemon   >/dev/null 2>&1
+killall -9 c1-launcher  >/dev/null 2>&1
 killall -9 C1ancher     >/dev/null 2>&1
 killall -9 c1-ptybridge >/dev/null 2>&1
 killall -9 c1pkg        >/dev/null 2>&1
@@ -41,13 +37,5 @@ sleep 1
 
 echo "$next" > "$runtime"
 sync
-
-case "$next" in
-    c1pkg|c1ancher)
-        /bin/busybox start-stop-daemon -S -b -x /etc/app_daemon
-        ;;
-    original)
-        /etc/app_daemon &
-        ;;
-esac
+/bin/busybox start-stop-daemon -S -b -x /etc/app_daemon
 exit 0

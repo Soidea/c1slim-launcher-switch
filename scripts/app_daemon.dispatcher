@@ -1,0 +1,31 @@
+#!/bin/sh
+# C1 launcher dispatcher.
+# Runtime override (/dev/shm, cleared on reboot) takes priority;
+# otherwise use the persistent boot default (/usr/data/c1/boot-target).
+runtime=/dev/shm/c1-runtime-target
+target_file=/usr/data/c1/boot-target
+
+target=original
+if [ -f "$runtime" ]; then
+    read -r target < "$runtime" 2>/dev/null
+elif [ -f "$target_file" ]; then
+    read -r target < "$target_file" 2>/dev/null
+fi
+
+case "$target" in
+    c1ancher)
+        while [ ! -x /usr/data/c1/bin/app_daemon ]; do
+            sleep 1
+        done
+        exec /usr/data/c1/bin/app_daemon
+        ;;
+    *)
+        call_time=1
+        while [ true ]; do
+            echo "app start $call_time times"
+            call_time=$((call_time + 1))
+            /usr/bin/d261/mpenMain >/dev/null 2>&1
+            sleep 1
+        done
+        ;;
+esac

@@ -1,0 +1,44 @@
+#!/bin/sh
+# Starts the HOME+BACK hotkey listener for launcher switching.
+conf=/etc/input-event-daemon.conf
+entry='HOME+BACK = /usr/data/c1/bin/c1-switch'
+
+root_ro() {
+    while IFS=' ' read -r dev mp fs opts rest; do
+        [ "$mp" = / ] || continue
+        case ",$opts," in *,ro,*) return 0 ;; esac
+    done < /proc/mounts
+    return 1
+}
+
+case "$1" in
+  start)
+    [ -x /usr/bin/input-event-daemon ] || exit 0
+    # Insert the hotkey into the existing [Keys] section (do not append a new one).
+    if ! grep -q '^HOME+BACK ' "$conf" 2>/dev/null; then
+        was_ro=0
+        root_ro && was_ro=1
+        [ "$was_ro" -eq 1 ] && mount -o remount,rw /
+        [ ! -f "$conf.c1-original" ] && cp -f "$conf" "$conf.c1-original"
+        sed -i "/^\[Keys\]/a $entry" "$conf"
+        sync
+        [ "$was_ro" -eq 1 ] && mount -o remount,ro /
+    fi
+    killall input-event-daemon >/dev/null 2>&1
+    sleep 1
+    nohup setsid input-event-daemon -D >/dev/shm/c1-ied.log 2>&1 </dev/null &
+    ;;
+  stop)
+    killall input-event-daemon >/dev/null 2>&1
+    ;;
+  restart|reload)
+    "$0" stop
+    sleep 1
+    "$0" start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac
+exit 0

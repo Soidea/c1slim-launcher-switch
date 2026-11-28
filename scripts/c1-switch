@@ -1,0 +1,46 @@
+#!/bin/sh
+# Toggle between the stock launcher and C1ancher at runtime.
+# Triggered by the HOME+BACK hotkey via input-event-daemon.
+# Writes only the runtime target (/dev/shm, cleared on reboot); the persistent
+# boot default (/usr/data/c1/boot-target) is never changed.
+state_file=/usr/data/c1/switch-state
+runtime=/dev/shm/c1-runtime-target
+
+# Debounce: ignore a second trigger within 3 seconds.
+now=$(date +%s 2>/dev/null)
+last=0
+[ -f "$state_file" ] && read -r last < "$state_file" 2>/dev/null
+if [ -n "$now" ] && [ $((now - last)) -lt 3 ]; then
+    exit 0
+fi
+echo "$now" > "$state_file"
+
+# Detect current launcher from running processes.
+if pidof C1ancher >/dev/null 2>&1; then
+    next=original
+else
+    next=c1ancher
+fi
+
+# Stop the current launcher chain.
+/etc/init.d/S80app stop >/dev/null 2>&1
+killall -9 app_daemon   >/dev/null 2>&1
+killall -9 C1ancher     >/dev/null 2>&1
+killall -9 mpenMain     >/dev/null 2>&1
+sleep 1
+
+# Persist the selection only for this boot session.
+echo "$next" > "$runtime"
+
+# Start the selected launcher.
+case "$next" in
+    c1ancher)
+        /bin/busybox start-stop-daemon -S -b -x /etc/app_daemon
+        ;;
+    original)
+        /etc/app_daemon &
+        ;;
+esac
+
+beep >/dev/null 2>&1 || true
+exit 0

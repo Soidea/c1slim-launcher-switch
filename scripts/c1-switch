@@ -1,29 +1,78 @@
 #!/bin/sh
-# HOME+BACK hotkey: toggle between the two developer-facing launchers.
-#   c1store (new Rust launcher) <-> c1pkg (stock app store via PTY bridge)
-# Stock mpenMain is not part of the cycle in two-state mode.
-state_file=/usr/data/c1/switch-state
-runtime=/dev/shm/c1-runtime-target
+# C1-Slim launcher hotkey switch.
+#   (no arguments)   advance to the next mode in the configured cycle
+#   apply-config     sync the configured hotkey to input-event-daemon and
+#                    restart the listener
+#
+# The key combination itself is handled by input-event-daemon; this script
+# only cycles launchers and never inspects key events.
 
-# Debounce (3s).
+# Locate the shared parser next to the installed binary first, then next to
+# this script (staging/tests).
+for cfg in /usr/data/c1/bin/c1-config.sh "$(dirname "$0")/c1-config.sh"; do
+    [ -r "$cfg" ] && . "$cfg" && break
+done
+if ! command -v c1_config_load >/dev/null 2>&1; then
+    c1_config_defaults() {
+        CFG_BOOT_DEFAULT=c1store
+        CFG_HOTKEY=HOME+BACK
+        CFG_CYCLE='c1store c1pkg'
+        CFG_DEBOUNCE_MS=3000
+    }
+    c1_config_load() { c1_config_defaults; return 1; }
+    c1_ied_ensure_hotkey() { return 1; }
+    c1_config_load
+fi
+
+case "$1" in
+    apply-config)
+        c1_config_load >/dev/null 2>&1 || :   # invalid config -> defaults
+        c1_ied_ensure_hotkey "$CFG_HOTKEY" || {
+            echo "c1-switch: cannot update $C1_IED_CONF" >&2
+            exit 1
+        }
+        [ -x /etc/init.d/S98c1-switch ] && /etc/init.d/S98c1-switch restart
+        exit 0
+        ;;
+    '') ;;
+    *)
+        echo "Usage: $0 {apply-config}" >&2
+        exit 1
+        ;;
+esac
+
+c1_config_load >/dev/null 2>&1 || :   # invalid config -> defaults
+
+# Debounce: configuration is in milliseconds, switch-state stores epoch secs.
+debounce_sec=$((CFG_DEBOUNCE_MS / 1000))
+if [ "$debounce_sec" -lt 1 ]; then
+    debounce_sec=1
+fi
 now=$(date +%s 2>/dev/null)
 last=0
-[ -f "$state_file" ] && read -r last < "$state_file" 2>/dev/null
-if [ -n "$now" ] && [ $((now - last)) -lt 3 ]; then
+[ -f /usr/data/c1/switch-state ] && read -r last < /usr/data/c1/switch-state 2>/dev/null
+if [ -n "$now" ] && [ $((now - last)) -lt "$debounce_sec" ]; then
     exit 0
 fi
-echo "$now" > "$state_file"
+echo "$now" > /usr/data/c1/switch-state
 
-if [ -f "$runtime" ]; then
-    read -r current < "$runtime" 2>/dev/null
-else
-    current=c1store
-fi
-case "$current" in
-    c1store) next=c1pkg ;;
-    c1pkg)   next=c1store ;;
-    *)       next=c1store ;;
-esac
+# Current mode: runtime marker, otherwise the configured boot default.
+current=
+[ -f /dev/shm/c1-runtime-target ] && read -r current < /dev/shm/c1-runtime-target 2>/dev/null
+[ -z "$current" ] && current=$CFG_BOOT_DEFAULT
+
+# Find the current mode in the cycle and take the next one (wrap around).
+# An unexpected current value simply restarts the cycle at its first entry.
+set -- $CFG_CYCLE
+next=$1
+found=0
+for mode in $CFG_CYCLE; do
+    if [ "$found" -eq 1 ]; then
+        next=$mode
+        break
+    fi
+    [ "$mode" = "$current" ] && found=1
+done
 
 # Stop current chain.
 /etc/init.d/S80app stop >/dev/null 2>&1
@@ -35,7 +84,7 @@ killall -9 c1pkg        >/dev/null 2>&1
 killall -9 mpenMain     >/dev/null 2>&1
 sleep 1
 
-echo "$next" > "$runtime"
+echo "$next" > /dev/shm/c1-runtime-target
 sync
 /bin/busybox start-stop-daemon -S -b -x /etc/app_daemon
 exit 0

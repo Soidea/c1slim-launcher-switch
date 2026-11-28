@@ -1,33 +1,73 @@
 #!/bin/sh
-# C1 launcher dispatcher - TWO-STATE mode (developer convenience).
-# States: c1store (new Rust launcher) <-> c1pkg (c1pkg gui via PTY bridge).
-# The stock launcher (mpenMain) is intentionally NOT started in this mode.
-# Runtime override (/dev/shm/c1-runtime-target) takes priority; otherwise
-# use the persistent boot default (/usr/data/c1/boot-target).
-runtime=/dev/shm/c1-runtime-target
-target_file=/usr/data/c1/boot-target
+# C1 launcher dispatcher.
+# Runtime override (/dev/shm/c1-runtime-target) takes priority; otherwise the
+# boot default is read from the user configuration
+# (/usr/data/c1/launcher-config.json). The legacy /usr/data/c1/boot-target is
+# still honoured when the new configuration is absent.
+#
+# Modes: c1store (Rust launcher), c1pkg (c1pkg gui via PTY bridge),
+#        original (stock mpenMain).
 
-target=c1store
+# This file is also installed as /etc/app_daemon; look for the parser next to
+# the installed c1-switch first, then next to this script (staging/tests).
+for cfg in /usr/data/c1/bin/c1-config.sh "$(dirname "$0")/c1-config.sh"; do
+    [ -r "$cfg" ] && . "$cfg" && break
+done
+if ! command -v c1_config_load >/dev/null 2>&1; then
+    # Last resort if the parser was not installed: keep the device bootable.
+    c1_config_defaults() { CFG_BOOT_DEFAULT=c1store; }
+    c1_config_load() { c1_config_defaults; return 1; }
+    c1_config_load
+fi
+
+runtime=/dev/shm/c1-runtime-target
+legacy_boot=/usr/data/c1/boot-target
+
+target=
 if [ -f "$runtime" ]; then
     read -r target < "$runtime" 2>/dev/null
-elif [ -f "$target_file" ]; then
-    read -r target < "$target_file" 2>/dev/null
 fi
+if [ -z "$target" ]; then
+    if c1_config_load >/dev/null 2>&1 && [ "$CFG_OK" -eq 1 ]; then
+        target=$CFG_BOOT_DEFAULT
+    elif [ -f "$legacy_boot" ]; then
+        read -r target < "$legacy_boot" 2>/dev/null
+    fi
+fi
+[ -z "$target" ] && target=c1store
 
 case "$target" in
     c1pkg)
         if [ -x /usr/data/c1/bin/c1-ptybridge ] && [ -x /usr/data/c1/bin/c1pkg ]; then
             exec /usr/data/c1/bin/c1-ptybridge /usr/data/c1/bin/c1pkg gui
         fi
-        # bridge missing -> fall back to new launcher
-        exec /usr/data/c1/bin/c1-launcher
-        ;;
-    *)
-        # c1store (default)
+        # bridge missing -> fall back to the Rust launcher
         if [ -x /usr/data/c1/bin/c1-launcher ]; then
             exec /usr/data/c1/bin/c1-launcher
         fi
-        # last-resort fallback: stock (only if new launcher is unavailable)
+        # last-resort fallback: stock (only if the new launcher is unavailable)
+        call_time=1
+        while [ true ]; do
+            echo "app start $call_time times"
+            call_time=$((call_time + 1))
+            /usr/bin/d261/mpenMain >/dev/null 2>&1
+            sleep 1
+        done
+        ;;
+    original)
+        call_time=1
+        while [ true ]; do
+            echo "app start $call_time times"
+            call_time=$((call_time + 1))
+            /usr/bin/d261/mpenMain >/dev/null 2>&1
+            sleep 1
+        done
+        ;;
+    c1store|*)
+        if [ -x /usr/data/c1/bin/c1-launcher ]; then
+            exec /usr/data/c1/bin/c1-launcher
+        fi
+        # last-resort fallback: stock (only if the new launcher is unavailable)
         call_time=1
         while [ true ]; do
             echo "app start $call_time times"

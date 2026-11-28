@@ -1,0 +1,5 @@
+# C1-Slim sandbox: allow the c1app group to access display and input devices.
+# Append these lines AFTER the default input/event rules in /etc/mdev.conf.
+# Later matching rules in mdev.conf override earlier ones for the same device.
+input/event[0-9]+	root:c1app	640
+epaper_lcd		root:c1app	660

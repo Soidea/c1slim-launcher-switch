@@ -1,6 +1,12 @@
 # C1-Slim 启动器热键切换（HOME + BACK）
 
-给快易典 C1-Slim / MP-D261（X1600、Buildroot Linux、MIPS32r2）增加一组 **HOME + BACK** 组合键，在 **C1ancher 九宫格** 与 **原厂英语学习界面** 之间实时切换。
+给快易典 C1-Slim / MP-D261（X1600、Buildroot Linux、MIPS32r2）增加一组 **HOME + BACK** 组合键，在三种模式间循环切换：
+
+1. **原厂界面**（`mpenMain`）
+2. **C1ancher 九宫格**（WI-FI / SSH / TERMINAL / DEVICE）
+3. **c1pkg 应用商店**（通过 PTY 桥直接运行 `c1pkg gui`，无需手动进终端）
+
+另附受限用户隔离方案（`isolation/` + `docs/ISOLATION.md`），用于可信原生应用的 OS 级加固。
 
 ## 为什么需要它
 
@@ -12,8 +18,11 @@ C1ancher 的当前版本 README 里只提到"不再存在 Home+Back 逃生键、
 |---|---|
 | 开机 | 默认进入原厂界面（`boot-target=original`） |
 | 按 HOME + BACK（同时按住约 1 秒再松开） | 切到 C1ancher 九宫格 |
+| 再按 HOME + BACK | 切到 **c1pkg 应用商店**（PTY 桥直接进商店 GUI） |
 | 再按 HOME + BACK | 切回原厂 |
 | 重启 | 又回到原厂（热键选择只存在 `/dev/shm`，重启即清空） |
+
+> c1pkg 模式依赖 `c1-ptybridge`（Go 编写，静态 MIPS ELF，2.16 MB）：它持有键盘/屏幕 fd，为 `c1pkg gui` 提供 PTY stdin 并转发按键、渲染屏幕。若桥接程序缺失，会自动回退到 C1ancher 九宫格（"九宫格做中转"）。
 
 - 带 3 秒防抖，避免一次长按触发多次。
 - 热键切换只影响**本次开机**的运行状态，**不改开机默认**。

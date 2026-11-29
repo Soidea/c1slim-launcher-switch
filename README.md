@@ -142,6 +142,45 @@ sync
 
 > 若 `remount,ro` 报 "Device or resource busy"，直接重启即可（rcS 会自动把根分区挂回只读）。
 
+### 从旧两态版本（c1store ↔ c1pkg）迁移
+
+旧版调度器固定两态（`c1store ↔ c1pkg`），开机默认读 `/usr/data/c1/boot-target`，
+没有 `launcher-config.json`。v2 脚本向下兼容：新配置不存在时仍会读取该旧文件作为
+开机默认，因此**升级前请先备份它**，并按需要决定迁移方式：
+
+```sh
+adb shell '
+set -e
+# 1) 备份将被覆盖/依赖的旧文件（升级前必做）
+cp -a /etc/app_daemon                    /etc/app_daemon.c1-pre-v2
+cp -a /usr/data/c1/bin/c1-switch         /usr/data/c1/bin/c1-switch.c1-pre-v2 2>/dev/null || :
+cp -a /etc/input-event-daemon.conf       /etc/input-event-daemon.conf.c1-pre-v2
+[ -f /usr/data/c1/boot-target ] && cat /usr/data/c1/boot-target   # 记下旧值
+
+# 2) 迁移旧开机默认到 v2 配置（示例：旧值 c1pkg → boot_default=c1pkg）
+#    若保留原样，不写本文件也可——调度器会自动回退读取 /usr/data/c1/boot-target
+cat > /usr/data/c1/launcher-config.json <<EOF
+{"version":2,"boot_default":"c1pkg","hotkey":"HOME+BACK","enabled":["c1store","c1pkg"],"cycle":["c1store","c1pkg"],"debounce_ms":3000}
+EOF
+sync
+'
+```
+
+迁移注意：
+
+- 旧两态的 `/dev/shm/c1-runtime-target` 位于 tmpfs，**重启即清空**，无需迁移；
+  升级后首次开机按上述 `boot_default` 进入。
+- 旧版热键行的注释/位置可能与 v2 不同；`c1_ied_ensure_hotkey` 会删除所有含
+  `/usr/data/c1/bin/c1-switch` 的旧行并只保留一条托管行，无需手工清理。
+- 旧版 `c1-switch` 无 `apply-config` 子命令；新脚本同时兼容无参数轮转与
+  `apply-config`。若 launcher 设置页保存后热键未即时生效，手动执行一次
+  `/usr/data/c1/bin/c1-switch apply-config`。
+- 建议升级后保留 `/usr/data/c1/boot-target` 原文件作为二次兜底：即使 v2 配置
+  损坏回退默认值，旧值仍可被读取。
+- 回滚：按下方「卸载 / 回退」恢复 `/etc/app_daemon` 与旧 `c1-switch`，并
+  `cp /etc/input-event-daemon.conf.c1-pre-v2 /etc/input-event-daemon.conf`；
+  `launcher-config.json` 可保留，旧版调度器不读取它。
+
 ## 修改配置与热键
 
 直接用 launcher 设置页保存配置（推荐），或手动编辑 JSON 后执行：
@@ -162,6 +201,7 @@ adb shell 'grep c1-switch /etc/input-event-daemon.conf'
 ```sh
 adb shell '
 /etc/init.d/S98c1-switch stop
+/etc/init.d/S95c1-appstore stop
 mount -o remount,rw /
 cp /etc/app_daemon.c1-shim /etc/app_daemon
 chmod 755 /etc/app_daemon
@@ -172,6 +212,11 @@ sed -i "/c1-switch/d" /etc/input-event-daemon.conf
 sync
 '
 ```
+
+> 若从旧两态版本升级而来（按上文做过 `c1-pre-v2` 备份），回滚时把
+> `/etc/app_daemon.c1-pre-v2`、`/usr/data/c1/bin/c1-switch.c1-pre-v2`、
+> `/etc/input-event-daemon.conf.c1-pre-v2` 依次覆盖回原名，再重启即可恢复旧行为；
+> 仅按上面的通用卸载步骤会退到最初的原厂 shim，而非旧两态脚本。
 
 ## 实测证据
 

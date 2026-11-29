@@ -1,5 +1,8 @@
 # C1-Slim 启动器热键切换（可配置）
 
+> **仓库同步**：本仓库以 Gitea `c1-appstore-org/c1slim-launcher-switch` 为主，
+> 通过 Gitea push mirror 自动同步到 GitHub `Soidea/c1slim-launcher-switch`（提交后自动推送）。
+
 给快易典 C1-Slim / MP-D261（X1600、Buildroot Linux、MIPS32r2）增加一组可配置的组合键，在启动器之间轮转切换：
 
 1. **c1store** — 新 Rust 启动器（`c1-launcher`）

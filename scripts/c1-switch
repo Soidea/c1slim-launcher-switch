@@ -16,7 +16,7 @@ if ! command -v c1_config_load >/dev/null 2>&1; then
     c1_config_defaults() {
         CFG_BOOT_DEFAULT=c1store
         CFG_HOTKEY=HOME+BACK
-        CFG_ENABLED='c1store c1pkg original'
+        CFG_ENABLED='c1store c1pkg'
         CFG_CYCLE='c1store c1pkg'
         CFG_DEBOUNCE_MS=3000
     }

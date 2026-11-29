@@ -1,0 +1,81 @@
+#!/bin/sh
+# Boot service for c1-appstore-client's Unix-socket server.
+#
+# c1slim-launcher discovers store apps with ListApps over
+# /run/c1-appstore.sock; without this service the socket never exists and the
+# desktop footer stays STORE:OFFLINE forever.
+#
+# The client's `serve` subcommand takes an exclusive flock on
+# /run/c1-appstore.lock itself, so a duplicate instance exits immediately
+# without unlinking the live socket. This script only decides whether to
+# spawn it, and stops only the process that is really our binary.
+#
+# Installed as /etc/init.d/S95c1-appstore (runs before S98c1-switch).
+
+BIN=/usr/data/c1/bin/c1-appstore
+LOG=/dev/shm/c1-appstore-serve.log
+
+# True only for a process whose executable is exactly $BIN, or whose command
+# line starts with "$BIN serve". A same-named binary elsewhere on the device
+# is left untouched.
+is_our_serve() {
+    _pid=$1
+    if [ -r "/proc/$_pid/exe" ]; then
+        _target=$(readlink "/proc/$_pid/exe" 2>/dev/null) || _target=
+        [ "$_target" = "$BIN" ] && return 0
+    fi
+    [ -r "/proc/$_pid/cmdline" ] || return 1
+    _cmd=$(tr '\0' ' ' < "/proc/$_pid/cmdline" 2>/dev/null) || return 1
+    case "$_cmd" in
+        "$BIN serve"*) return 0 ;;
+    esac
+    return 1
+}
+
+# pidof is the fast path; the /proc walk also catches processes whose argv[0]
+# differs from the bare name. Results are de-duplicated without `sort`.
+serve_pids() {
+    _seen=' '
+    if command -v pidof >/dev/null 2>&1; then
+        set -- $(pidof c1-appstore 2>/dev/null) || set --
+        for _pid in "$@"; do
+            case "$_seen" in *" $_pid "*) continue ;; esac
+            if is_our_serve "$_pid"; then
+                _seen="$_seen$_pid "
+                printf '%s\n' "$_pid"
+            fi
+        done
+    fi
+    for _p in /proc/[0-9]*; do
+        _pid=${_p##*/}
+        case "$_seen" in *" $_pid "*) continue ;; esac
+        if is_our_serve "$_pid"; then
+            _seen="$_seen$_pid "
+            printf '%s\n' "$_pid"
+        fi
+    done
+}
+
+case "$1" in
+  start)
+    [ -x "$BIN" ] || exit 0
+    # Skip spawning when already running; the flock would reject it anyway.
+    [ -z "$(serve_pids)" ] || exit 0
+    nohup setsid "$BIN" serve >"$LOG" 2>&1 </dev/null &
+    ;;
+  stop)
+    for _pid in $(serve_pids); do
+        kill "$_pid" >/dev/null 2>&1
+    done
+    ;;
+  restart|reload)
+    "$0" stop
+    sleep 1
+    "$0" start
+    ;;
+  *)
+    echo "Usage: $0 {start|stop|restart}"
+    exit 1
+    ;;
+esac
+exit 0

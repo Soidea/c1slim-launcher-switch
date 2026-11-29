@@ -25,10 +25,34 @@ if ! command -v c1_config_load >/dev/null 2>&1; then
     # Last resort if the parser was not installed: keep the device bootable.
     c1_config_defaults() {
         CFG_BOOT_DEFAULT=c1store
-        CFG_ENABLED='c1store c1pkg original'
+        CFG_ENABLED='c1store c1pkg'
     }
     c1_config_load() { c1_config_defaults; return 1; }
     c1_config_load
+fi
+
+# Fallback for installs where /etc/init.d/S95c1-appstore was not deployed:
+# make sure the store client's IPC server is running before the desktop boots.
+# The client's own flock makes a duplicate start a no-op, so this is safe even
+# when S95 already started it. Kept here (not in c1-switch) so the store is
+# online regardless of which launcher mode wins.
+c1_appstore_bin=${C1_APPSTORE_BIN:-/usr/data/c1/bin/c1-appstore}
+if [ -x "$c1_appstore_bin" ] && [ -z "$C1_TEST_ONCE" ]; then
+    c1_serve_up=0
+    # A live socket is the strongest signal; fall back to a cmdline match.
+    [ -S /run/c1-appstore.sock ] && c1_serve_up=1
+    if [ "$c1_serve_up" -eq 0 ] && command -v pidof >/dev/null 2>&1; then
+        for c1_serve_pid in $(pidof c1-appstore 2>/dev/null); do
+            [ -r "/proc/$c1_serve_pid/cmdline" ] || continue
+            c1_serve_cmd=$(tr '\0' ' ' < "/proc/$c1_serve_pid/cmdline" 2>/dev/null) || continue
+            case "$c1_serve_cmd" in
+                "$c1_appstore_bin serve"*) c1_serve_up=1; break ;;
+            esac
+        done
+    fi
+    if [ "$c1_serve_up" -eq 0 ]; then
+        nohup setsid "$c1_appstore_bin" serve >/dev/shm/c1-appstore-serve.log 2>&1 </dev/null &
+    fi
 fi
 
 runtime=${C1_RUNTIME_FILE:-/dev/shm/c1-runtime-target}

@@ -7,6 +7,7 @@ sh -n "$root/scripts/c1-config.sh"
 sh -n "$root/scripts/app_daemon.dispatcher"
 sh -n "$root/scripts/c1-switch"
 sh -n "$root/scripts/S98c1-switch"
+sh -n "$root/scripts/S95c1-appstore"
 echo 'sh -n: all scripts OK'
 
 tmp=$(mktemp -d)
@@ -28,6 +29,7 @@ printf '%s\n' '{"version":2,"boot_default":"original","hotkey":"HOME+BACK","enab
 printf '%s\n' '{"version":2,"boot_default":"c1store","hotkey":"HOME+BACK","enabled":[],"cycle":["c1store"],"debounce_ms":3000}' > "$tmp/v2-empty-enabled.json"
 printf '%s\n' '{"version":2,"boot_default":"c1store","hotkey":"HOME+BACK","enabled":["c1store"],"cycle":[],"debounce_ms":3000}' > "$tmp/v2-empty-cycle.json"
 printf '%s\n' '{"version":2,"boot_default":"c1store","hotkey":"HOME+BACK","enabled":["c1store","bogus"],"cycle":["c1store"],"debounce_ms":3000}' > "$tmp/v2-bad-enabled.json"
+printf '%s\n' '{"version":2,"boot_default":"c1store","hotkey":"HOME+BACK","enabled":["c1store","c1pkg"],"cycle":["c1store"],"debounce_ms":0}' > "$tmp/v2-debounce-zero.json"
 
 . "$root/scripts/c1-config.sh"
 
@@ -79,17 +81,22 @@ check 'v2 corrected cycle' 'c1pkg' "$CFG_CYCLE"
 # empty enabled -> whole file invalid -> defaults
 c1_config_load "$tmp/v2-empty-enabled.json" && result=0 || result=$?
 check 'v2 empty-enabled rc' 1 "$result"
-check 'v2 empty-enabled fallback enabled' 'c1store c1pkg original' "$CFG_ENABLED"
+check 'v2 empty-enabled fallback enabled' 'c1store c1pkg' "$CFG_ENABLED"
 check 'v2 empty-enabled fallback cycle' 'c1store c1pkg' "$CFG_CYCLE"
 
 # empty cycle -> enabled list
 c1_config_load "$tmp/v2-empty-cycle.json"
 check 'v2 empty-cycle -> enabled' 'c1store' "$CFG_CYCLE"
 
+# debounce_ms=0 is legal (c1-switch clamps to 1s minimum)
+c1_config_load "$tmp/v2-debounce-zero.json"
+check 'v2 debounce-zero ok' 1 "$CFG_OK"
+check 'v2 debounce-zero value' 0 "$CFG_DEBOUNCE_MS"
+
 # invalid enabled mode -> fallback
 c1_config_load "$tmp/v2-bad-enabled.json" && result=0 || result=$?
 check 'v2 bad-enabled rc' 1 "$result"
-check 'v2 bad-enabled fallback enabled' 'c1store c1pkg original' "$CFG_ENABLED"
+check 'v2 bad-enabled fallback enabled' 'c1store c1pkg' "$CFG_ENABLED"
 
 # --- fallback for broken files -------------------------------------------
 # Empty cycle is no longer an error: per v2 it becomes the enabled list.
@@ -99,7 +106,7 @@ for bad in "$tmp/broken.json" "$tmp/badmode.json" "$tmp/nonexistent.json"; do
     c1_config_load "$bad" && result=0 || result=$?
     check "fallback $(basename "$bad") rc" 1 "$result"
     check "fallback $(basename "$bad") boot" c1store "$CFG_BOOT_DEFAULT"
-    check "fallback $(basename "$bad") enabled" 'c1store c1pkg original' "$CFG_ENABLED"
+    check "fallback $(basename "$bad") enabled" 'c1store c1pkg' "$CFG_ENABLED"
     check "fallback $(basename "$bad") cycle" 'c1store c1pkg' "$CFG_CYCLE"
     check "fallback $(basename "$bad") debounce" 3000 "$CFG_DEBOUNCE_MS"
 done

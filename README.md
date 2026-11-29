@@ -6,7 +6,7 @@
 2. **c1pkg** — c1pkg 应用商店（通过 PTY 桥直接运行 `c1pkg gui`，无需手动进终端）
 3. **original** — 原厂界面（`mpenMain`，可选，不参与默认轮转）
 
-默认热键为 **HOME + BACK**，默认轮转顺序为 `c1store → c1pkg`。两者以及其他选项均可通过用户配置文件修改。v2 配置支持**关闭某些启动器**（`enabled` 列表）以及**原厂托底**：当所有启用启动器的二进制都不可用时，自动回退原厂 `mpenMain`，防止设备变砖。另附受限用户隔离方案（`isolation/` + `docs/ISOLATION.md`），用于可信原生应用的 OS 级加固。
+默认热键为 **HOME + BACK**，默认轮转顺序为 `c1store → c1pkg`。两者以及其他选项均可通过用户配置文件修改。v2 配置支持**关闭某些启动器**（`enabled` 列表）以及**原厂托底**：当所有启用启动器的二进制都不可用时，自动回退原厂 `mpenMain`，防止设备变砖。另附受限用户隔离方案（`isolation/` + `docs/ISOLATION.md`），用于可信原生应用的 OS 级加固。商店客户端的 IPC 服务由 `scripts/S95c1-appstore` 开机拉起，保证启动器桌面能发现应用（详见「安装」与下方「开机启动商店客户端」）。
 
 ## 为什么需要它
 
@@ -61,7 +61,7 @@ C1ancher 的当前版本 README 里只提到"不再存在 Home+Back 逃生键、
 - `cycle` 只有一项时，热键按下仍写入同一模式，等效于无操作（不会切到已关闭的启动器）。
 - **原厂托底**：当目标模式属于 `c1store`/`c1pkg` 但其二进制不可执行（`c1store` 需 `/usr/data/c1/bin/c1-launcher`，`c1pkg` 需 `/usr/data/c1/bin/c1-ptybridge` + `/usr/data/c1/bin/c1pkg`），调度器自动回退到原厂 `mpenMain`，**即使 `original` 不在 `enabled` 中**。若原厂二进制也不存在，则静默等待，不刷屏。这是内核级兜底，用户不可关闭。
 
-解析使用纯 shell（sed/grep/tr），无 jq 依赖。配置不存在、JSON 损坏、`enabled` 空或字段非法时回退默认 v2：`boot_default=c1store`、`enabled=[c1store,c1pkg,original]`、`cycle=[c1store,c1pkg]`、`hotkey=HOME+BACK`、`debounce_ms=3000`。
+解析使用纯 shell（sed/grep/tr），无 jq 依赖。配置不存在、JSON 损坏、`enabled` 空或字段非法时回退默认 v2：`boot_default=c1store`、`enabled=[c1store,c1pkg]`、`cycle=[c1store,c1pkg]`、`hotkey=HOME+BACK`、`debounce_ms=3000`（`original` 始终是最终托底，见下）。`debounce_ms:0` 合法，等效于不防抖，实际生效值由 `c1-switch` 兜底为最小 1 秒。
 
 热键本身由 `input-event-daemon` 处理，`c1-switch` 不判断按键。`apply-config` 会把 `<hotkey> = /usr/data/c1/bin/c1-switch` 写入 `/etc/input-event-daemon.conf` 的 `[Keys]` 段（自动 remount rw/ro，删除旧的托管行，避免重复），并重启 `S98c1-switch` 使热键立即生效。
 
@@ -78,17 +78,19 @@ launcher（c1-appstore-org）的设置页负责编辑并保存上述 JSON；保�
 - `scripts/c1-switch`：按过滤后的 `cycle` 轮转，写 `/dev/shm/c1-runtime-target` 并重启启动器；`apply-config` 同步 ied 热键行
 - `scripts/c1-config.sh`：共享的纯 shell v2 配置解析（含 v1 兼容、`enabled` 校验、`cycle` 过滤、`boot_default` 纠正）与热键行维护模块
 - `scripts/S98c1-switch`：开机自启 `input-event-daemon`，按配置写入热键
+- `scripts/S95c1-appstore`：开机拉起 `c1-appstore-client serve`（存在即启动、flock 互斥、精确 stop）
 
 ## 安装
 
 前提：设备已安装 c1store（或原厂 `mpenMain`），并且有 root ADB（[开启方法](https://github.com/mason-yb-zhang/C1auncher/blob/main/C1ancher/README.md)）。
 
 ```sh
-# 在 PC 上，用 adb push 上传四个脚本
+# 在 PC 上，用 adb push 上传五个脚本
 adb push scripts/c1-config.sh            /dev/shm/c1-config.sh
 adb push scripts/app_daemon.dispatcher   /dev/shm/app_daemon.dispatcher
 adb push scripts/c1-switch               /dev/shm/c1-switch
 adb push scripts/S98c1-switch            /dev/shm/S98c1-switch
+adb push scripts/S95c1-appstore          /dev/shm/S95c1-appstore
 
 adb shell '
 set -e
@@ -111,12 +113,29 @@ cp /dev/shm/c1-switch /storage/c1/switch/c1-switch
 chmod 755 /storage/c1/switch/c1-switch
 cp /dev/shm/S98c1-switch /etc/init.d/S98c1-switch
 chmod 755 /etc/init.d/S98c1-switch
+cp /dev/shm/S95c1-appstore /etc/init.d/S95c1-appstore
+chmod 755 /etc/init.d/S95c1-appstore
 sync
 
 # 启动热键服务（会按默认配置写入热键）
 /etc/init.d/S98c1-switch start
+
+# 启动商店客户端 IPC 服务（仅当 /usr/data/c1/bin/c1-appstore 已安装）
+/etc/init.d/S95c1-appstore start
 '
 ```
+
+### 开机启动商店客户端
+
+`scripts/S95c1-appstore`（安装为 `/etc/init.d/S95c1-appstore`）在开机时检查
+`/usr/data/c1/bin/c1-appstore` 是否可执行，若可执行且尚未运行，则以
+`nohup setsid c1-appstore serve` 后台拉起，日志写入
+`/dev/shm/c1-appstore-serve.log`。客户端 `serve` 自身用 `/run/c1-appstore.lock`
+上的 flock 做互斥，重复启动会立即退出，不会抢删已存在的 socket。
+
+- `start`：二进制存在且服务未运行才拉起；`stop` 只结束可执行文件确为该二进制的进程（用 `pidof` + `/proc/<pid>/exe`/命令行匹配，不误杀其他同名进程）；`restart` 先停后起。
+- 未安装 `c1-appstore` 时脚本静默跳过（exit 0），不影响热键服务与启动器切换。
+- 部署后启动器桌面页脚应显示 `STORE:OK`；若显示 `STORE:OFFLINE`，检查 `cat /dev/shm/c1-appstore-serve.log` 与 `ls -l /run/c1-appstore.sock`。
 
 > 若 `remount,ro` 报 "Device or resource busy"，直接重启即可（rcS 会自动把根分区挂回只读）。
 
@@ -145,7 +164,7 @@ cp /etc/app_daemon.c1-shim /etc/app_daemon
 chmod 755 /etc/app_daemon
 sync
 mount -o remount,ro /
-rm -f /usr/data/c1/bin/c1-config.sh /usr/data/c1/bin/c1-switch /storage/c1/switch/c1-switch /etc/init.d/S98c1-switch
+rm -f /usr/data/c1/bin/c1-config.sh /usr/data/c1/bin/c1-switch /storage/c1/switch/c1-switch /etc/init.d/S98c1-switch /etc/init.d/S95c1-appstore
 sed -i "/c1-switch/d" /etc/input-event-daemon.conf
 sync
 '

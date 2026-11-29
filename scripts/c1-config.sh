@@ -19,6 +19,7 @@
 #   CFG_DEBOUNCE_MS  hotkey debounce in milliseconds
 #
 # Config v2 rules (see CONFIG-CONTRACT.md):
+#   - default enabled is 'c1store c1pkg' (original remains the final fallback)
 #   - version 1 or missing "enabled" -> all three modes enabled (v1 compat)
 #   - enabled empty/invalid -> whole file falls back to defaults
 #   - cycle is filtered to the enabled subset; if that empties it, use all enabled
@@ -35,7 +36,7 @@ c1_config_defaults() {
     CFG_OK=0
     CFG_BOOT_DEFAULT=c1store
     CFG_HOTKEY=HOME+BACK
-    CFG_ENABLED='c1store c1pkg original'
+    CFG_ENABLED='c1store c1pkg'
     CFG_CYCLE='c1store c1pkg'
     CFG_DEBOUNCE_MS=3000
 }
@@ -115,7 +116,9 @@ c1_config_load() {
     case "$c1_hk" in
         ''|*[!A-Z0-9+_]*) return 1 ;;
     esac
-    case "$c1_dbg" in ''|0|*[!0-9]*) return 1 ;; esac
+    # debounce_ms=0 is legal: it means "no debounce"; c1-switch already clamps
+    # the effective value to a 1-second minimum. Only non-numeric/empty is bad.
+    case "$c1_dbg" in ''|*[!0-9]*) return 1 ;; esac
 
     # v1 compatibility: version 1 or no "enabled" field -> all modes enabled.
     # C1_JSON_FLAT is flattened, so the field is absent only when no

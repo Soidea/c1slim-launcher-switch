@@ -31,6 +31,27 @@ if ! command -v c1_config_load >/dev/null 2>&1; then
     c1_config_load
 fi
 
+# 永久 root ADB 自检：C1 的 adbd 由 /etc/init.d/S90usb 在开机时把 USB gadget
+# 配置为 usb_functions=adb,mtp 拉起（见 C1ancher/scripts/device-open-adb.sh）。
+# 该脚本被原版覆盖或损坏时，重启后 ADB 会永久丢失且无任何提示。
+# 这里只做只读检查并打印明确告警；实际修复需要重装 open-adb（需 root 可写）。
+c1_check_open_adb() {
+    [ -r /data/c1/recovery/open-adb/manifest.txt ] || return 0
+    c1_manifest=/data/c1/recovery/open-adb/manifest.txt
+    c1_installed_sha=$(sed -n 's/^installed_sha256=//p' "$c1_manifest" 2>/dev/null | head -1)
+    [ -n "$c1_installed_sha" ] || return 0
+    [ -r /etc/init.d/S90usb ] || {
+        echo "c1-appstore: WARNING /etc/init.d/S90usb missing - 永久 ADB 可能已丢失" >&2
+        return 0
+    }
+    c1_current_sha=$(sha256sum /etc/init.d/S90usb 2>/dev/null | cut -d' ' -f1)
+    if [ -n "$c1_current_sha" ] && [ "$c1_current_sha" != "$c1_installed_sha" ]; then
+        echo "c1-appstore: WARNING /etc/init.d/S90usb 与 open-adb 版本不一致" >&2
+        echo "c1-appstore: WARNING 重启后 ADB 将丢失，请重跑 device-open-adb.sh install" >&2
+    fi
+}
+c1_check_open_adb
+
 # Fallback for installs where /etc/init.d/S95c1-appstore was not deployed:
 # make sure the store client's IPC server is running before the desktop boots.
 # The client's own flock makes a duplicate start a no-op, so this is safe even

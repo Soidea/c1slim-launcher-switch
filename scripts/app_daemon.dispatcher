@@ -36,8 +36,12 @@ fi
 # 该脚本被原版覆盖或损坏时，重启后 ADB 会永久丢失且无任何提示。
 # 这里只做只读检查并打印明确告警；实际修复需要重装 open-adb（需 root 可写）。
 c1_check_open_adb() {
-    [ -r /data/c1/recovery/open-adb/manifest.txt ] || return 0
-    c1_manifest=/data/c1/recovery/open-adb/manifest.txt
+    # manifest 可能在 /storage 或 /data（作者脚本两处都写），任一存在即可。
+    c1_manifest=
+    for c1_m in /storage/c1/recovery/open-adb/manifest.txt /data/c1/recovery/open-adb/manifest.txt; do
+        [ -r "$c1_m" ] && { c1_manifest=$c1_m; break; }
+    done
+    [ -n "$c1_manifest" ] || return 0
     c1_installed_sha=$(sed -n 's/^installed_sha256=//p' "$c1_manifest" 2>/dev/null | head -1)
     [ -n "$c1_installed_sha" ] || return 0
     [ -r /etc/init.d/S90usb ] || {
